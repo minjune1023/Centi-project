@@ -1,0 +1,1068 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+
+const logo = require('../../assets/images/centi-logo.png');
+
+type AnalysisRecord = {
+  id: string;
+  date: string;
+  height: string;
+  weight: string;
+  clothType: string;
+  bmi: string;
+  bodyType: string;
+  styleRecommend: string;
+  clothMood: string;
+  fitGuide: string;
+  repairLines: string[];
+  satisfaction?: number;
+};
+
+type Product = {
+  name: string;
+  category: string;
+  fit: string;
+  reason: string;
+};
+
+const STORAGE_KEY = 'centi-analysis-history';
+
+export default function HomeScreen() {
+  const [height, setHeight] = useState('');
+  const [weight, setWeight] = useState('');
+
+  const [clothImage, setClothImage] = useState<string | null>(null);
+  const [clothType, setClothType] = useState('상의');
+
+  const [shoulder, setShoulder] = useState('');
+  const [chest, setChest] = useState('');
+  const [length, setLength] = useState('');
+  const [waist, setWaist] = useState('');
+
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [error, setError] = useState('');
+
+  const [analysis, setAnalysis] = useState<AnalysisRecord | null>(null);
+  const [history, setHistory] = useState<AnalysisRecord[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+
+  useEffect(() => {
+    loadHistory();
+  }, []);
+
+  const loadHistory = async () => {
+    try {
+      const saved = await AsyncStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        setHistory(JSON.parse(saved));
+      }
+    } catch (e) {
+      console.log('기록 불러오기 실패', e);
+    }
+  };
+
+  const saveHistory = async (newRecord: AnalysisRecord) => {
+    try {
+      const updated = [newRecord, ...history].slice(0, 5);
+      setHistory(updated);
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.log('기록 저장 실패', e);
+    }
+  };
+
+  const clearHistory = async () => {
+    setHistory([]);
+    await AsyncStorage.removeItem(STORAGE_KEY);
+  };
+
+  const pickImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (!permission.granted) {
+      alert('사진 접근 권한이 필요합니다.');
+      return;
+    }
+
+    const selected = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
+    });
+
+    if (!selected.canceled) {
+      setClothImage(selected.assets[0].uri);
+    }
+  };
+
+  const getBodyAnalysis = (bmi: number) => {
+    if (bmi < 18.5) {
+      return {
+        bodyType: '슬림 체형',
+        styleRecommend: '레이어드 스타일과 세미 오버핏을 추천합니다.',
+      };
+    }
+
+    if (bmi < 23) {
+      return {
+        bodyType: '표준 체형',
+        styleRecommend: '대부분의 스타일이 잘 어울리며, 세미오버핏을 추천합니다.',
+      };
+    }
+
+    if (bmi < 25) {
+      return {
+        bodyType: '약간 과체중 체형',
+        styleRecommend: '몸의 선을 자연스럽게 감추는 오버핏을 추천합니다.',
+      };
+    }
+
+    return {
+      bodyType: '볼륨 체형',
+      styleRecommend: '다크톤, 루즈핏, 세로 라인이 강조되는 스타일을 추천합니다.',
+    };
+  };
+
+  const getMockImageAnalysis = () => {
+    if (!clothImage) {
+      return {
+        clothMood: '의류 사진 미업로드',
+        fitGuide: '사진을 업로드하면 의류 기반 분석 결과가 표시됩니다.',
+        colorHint: '분석 대기',
+        patternHint: '분석 대기',
+      };
+    }
+
+    if (clothType === '상의') {
+      return {
+        clothMood: '캐주얼 / 데일리 무드',
+        fitGuide: '어깨너비와 총장을 중심으로 핏 확인이 필요합니다.',
+        colorHint: '밝은 톤 또는 무채색 계열로 추정',
+        patternHint: '기본 단색 또는 심플 패턴 계열',
+      };
+    }
+
+    if (clothType === '하의') {
+      return {
+        clothMood: '베이직 / 실루엣 중심',
+        fitGuide: '허리단면과 기장 밸런스 확인이 필요합니다.',
+        colorHint: '데님 또는 어두운 계열 컬러로 추정',
+        patternHint: '기본형 하의 패턴',
+      };
+    }
+
+    return {
+      clothMood: '아우터 / 레이어드 무드',
+      fitGuide: '가슴단면과 어깨 여유량 확인이 필요합니다.',
+      colorHint: '톤 다운된 컬러 또는 포인트 컬러 계열',
+      patternHint: '레이어드 가능한 구조로 추정',
+    };
+  };
+
+  const makeRepairLine = (
+    label: string,
+    actualValue: string,
+    targetValue: number,
+    plusMessage: string,
+    minusMessage: string
+  ) => {
+    if (!actualValue) return null;
+
+    const diff = Number(actualValue) - targetValue;
+
+    if (Number.isNaN(diff)) return null;
+
+    return `${label}: ${Math.abs(diff).toFixed(1)}cm ${
+      diff > 0 ? plusMessage : minusMessage
+    }`;
+  };
+
+  const getProductRecommendations = (
+    selectedClothType: string,
+    bodyType: string
+  ): Product[] => {
+    if (selectedClothType === '상의') {
+      return [
+        {
+          name: '세미오버핏 베이직 셔츠',
+          category: '상의',
+          fit: '세미오버핏',
+          reason: `${bodyType}에 맞춰 어깨선이 자연스럽게 떨어지는 상의 추천`,
+        },
+        {
+          name: '소프트 코튼 데일리 티셔츠',
+          category: '상의',
+          fit: '루즈핏',
+          reason: '총장과 가슴단면 여유가 있어 데일리 착용에 적합',
+        },
+        {
+          name: '미니멀 니트 탑',
+          category: '상의',
+          fit: '스탠다드핏',
+          reason: '기본 실루엣으로 다양한 체형에 활용 가능',
+        },
+      ];
+    }
+
+    if (selectedClothType === '하의') {
+      return [
+        {
+          name: '와이드 스트레이트 팬츠',
+          category: '하의',
+          fit: '와이드핏',
+          reason: '허리와 기장 조절을 통해 체형 보완 가능',
+        },
+        {
+          name: '데일리 세미 와이드 데님',
+          category: '하의',
+          fit: '세미와이드',
+          reason: '다리 라인을 자연스럽게 보완하는 실루엣',
+        },
+        {
+          name: '밴딩 슬랙스',
+          category: '하의',
+          fit: '릴렉스핏',
+          reason: '허리 여유가 있어 착용 편의성이 높음',
+        },
+      ];
+    }
+
+    return [
+      {
+        name: '루즈핏 싱글 자켓',
+        category: '아우터',
+        fit: '루즈핏',
+        reason: '어깨와 가슴단면 여유가 있어 레이어드에 적합',
+      },
+      {
+        name: '미니멀 숏 코트',
+        category: '아우터',
+        fit: '세미오버핏',
+        reason: '총장 조절을 통해 균형 있는 실루엣 구성 가능',
+      },
+      {
+        name: '데일리 후드 집업',
+        category: '아우터',
+        fit: '오버핏',
+        reason: '편안한 착용감과 체형 커버에 적합',
+      },
+    ];
+  };
+
+  const analyze = () => {
+    setError('');
+    setAnalysis(null);
+
+    const heightNum = Number(height);
+    const weightNum = Number(weight);
+
+    if (!heightNum || !weightNum || heightNum <= 0 || weightNum <= 0) {
+      setError('키와 몸무게를 올바르게 입력해주세요.');
+      return;
+    }
+
+    setIsAnalyzing(true);
+
+    setTimeout(() => {
+      const h = heightNum / 100;
+      const bmi = weightNum / (h * h);
+
+      const body = getBodyAnalysis(bmi);
+      const mockImage = getMockImageAnalysis();
+
+      const targetShoulder = heightNum * 0.25;
+      const targetChest = heightNum * 0.31;
+      const targetLength = heightNum * 0.39;
+      const targetWaist = heightNum * 0.43;
+
+      const repairLines = [
+        makeRepairLine('어깨너비', shoulder, targetShoulder, '줄임 권장', '여유 필요'),
+        makeRepairLine('가슴단면', chest, targetChest, '줄임 권장', '여유 필요'),
+        makeRepairLine('총장', length, targetLength, '줄임 권장', '기장 보완 필요'),
+        makeRepairLine('허리단면', waist, targetWaist, '줄임 권장', '여유 필요'),
+      ].filter(Boolean) as string[];
+
+      const newRecord: AnalysisRecord = {
+        id: Date.now().toString(),
+        date: new Date().toLocaleString(),
+        height,
+        weight,
+        clothType,
+        bmi: bmi.toFixed(1),
+        bodyType: body.bodyType,
+        styleRecommend: body.styleRecommend,
+        clothMood: mockImage.clothMood,
+        fitGuide: mockImage.fitGuide,
+        repairLines,
+        satisfaction: undefined,
+      };
+
+      setAnalysis(newRecord);
+      setProducts(getProductRecommendations(clothType, body.bodyType));
+      saveHistory(newRecord);
+      setIsAnalyzing(false);
+    }, 900);
+  };
+
+  const setSatisfaction = async (score: number) => {
+    if (!analysis) return;
+
+    const updatedAnalysis = {
+      ...analysis,
+      satisfaction: score,
+    };
+
+    setAnalysis(updatedAnalysis);
+
+    const updatedHistory = history.map((item) =>
+      item.id === analysis.id ? updatedAnalysis : item
+    );
+
+    setHistory(updatedHistory);
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedHistory));
+  };
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <LinearGradient colors={['#FFF7FA', '#F7F3F0']} style={styles.hero}>
+        <View style={styles.logoWrap}>
+          <Image source={logo} style={styles.logoImage} resizeMode="contain" />
+        </View>
+
+        <Text style={styles.heroTitle}>Centi</Text>
+        <Text style={styles.heroSubTitle}>AI-Expandable Digital Tailoring</Text>
+        <Text style={styles.heroDesc}>
+          체형 정보와 의류 실측값을 연결해 맞춤 핏과 수선 가이드를 제공하는 MVP 서비스
+        </Text>
+
+        <View style={styles.heroBadge}>
+          <Text style={styles.heroBadgeText}>현재 MVP 구현 / 향후 AI 확장</Text>
+        </View>
+      </LinearGradient>
+
+      <View style={styles.summaryRow}>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryIcon}>👤</Text>
+          <Text style={styles.summaryTitle}>체형 분석</Text>
+          <Text style={styles.summaryDesc}>BMI 기반 1차 분석</Text>
+        </View>
+
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryIcon}>📷</Text>
+          <Text style={styles.summaryTitle}>이미지 분석</Text>
+          <Text style={styles.summaryDesc}>AI 확장 예정</Text>
+        </View>
+
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryIcon}>✂️</Text>
+          <Text style={styles.summaryTitle}>수선 명세서</Text>
+          <Text style={styles.summaryDesc}>cm 단위 출력</Text>
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardNumber}>01</Text>
+          <Text style={styles.sectionTitle}>신체 정보 입력</Text>
+        </View>
+
+        <Text style={styles.sectionDesc}>
+          키와 몸무게를 입력하면 BMI 기반 1차 체형 분석이 진행됩니다.
+        </Text>
+
+        <View style={styles.inputRow}>
+          <TextInput
+            style={styles.halfInput}
+            placeholder="키(cm)"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            value={height}
+            onChangeText={setHeight}
+          />
+
+          <TextInput
+            style={styles.halfInput}
+            placeholder="몸무게(kg)"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            value={weight}
+            onChangeText={setWeight}
+          />
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardNumber}>02</Text>
+          <Text style={styles.sectionTitle}>의류 사진 업로드</Text>
+        </View>
+
+        <Text style={styles.sectionDesc}>
+          의류 사진을 업로드하고 타입을 선택하면 이미지 분석 흐름이 생성됩니다.
+        </Text>
+
+        <TouchableOpacity style={styles.uploadBox} onPress={pickImage}>
+          {clothImage ? (
+            <Image source={{ uri: clothImage }} style={styles.uploadedImage} />
+          ) : (
+            <View style={styles.uploadEmpty}>
+              <Text style={styles.uploadIcon}>＋</Text>
+              <Text style={styles.uploadText}>옷 사진 업로드</Text>
+              <Text style={styles.uploadSubText}>현재는 업로드/미리보기 구현, AI 분석은 확장 예정</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        <View style={styles.typeRow}>
+          {['상의', '하의', '아우터'].map((type) => (
+            <TouchableOpacity
+              key={type}
+              style={[
+                styles.typeButton,
+                clothType === type && styles.typeButtonActive,
+              ]}
+              onPress={() => setClothType(type)}
+            >
+              <Text
+                style={[
+                  styles.typeButtonText,
+                  clothType === type && styles.typeButtonTextActive,
+                ]}
+              >
+                {type}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardNumber}>03</Text>
+          <Text style={styles.sectionTitle}>의류 실측 입력</Text>
+        </View>
+
+        <Text style={styles.sectionDesc}>
+          실측값을 입력하면 사용자 신체 기준값과 비교해 수선 필요량을 계산합니다.
+        </Text>
+
+        <View style={styles.inputGrid}>
+          <TextInput
+            style={styles.gridInput}
+            placeholder="어깨너비"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            value={shoulder}
+            onChangeText={setShoulder}
+          />
+
+          <TextInput
+            style={styles.gridInput}
+            placeholder="가슴단면"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            value={chest}
+            onChangeText={setChest}
+          />
+
+          <TextInput
+            style={styles.gridInput}
+            placeholder="총장"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            value={length}
+            onChangeText={setLength}
+          />
+
+          <TextInput
+            style={styles.gridInput}
+            placeholder="허리단면"
+            placeholderTextColor="#9CA3AF"
+            keyboardType="numeric"
+            value={waist}
+            onChangeText={setWaist}
+          />
+        </View>
+      </View>
+
+      {error !== '' && (
+        <View style={styles.errorBox}>
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      )}
+
+      <TouchableOpacity
+        style={[styles.mainButton, isAnalyzing && styles.mainButtonDisabled]}
+        onPress={analyze}
+        disabled={isAnalyzing}
+      >
+        {isAnalyzing ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color="#FFFFFF" />
+            <Text style={styles.mainButtonText}> AI 분석 중...</Text>
+          </View>
+        ) : (
+          <Text style={styles.mainButtonText}>AI Fit 분석하기</Text>
+        )}
+      </TouchableOpacity>
+
+      {analysis && (
+        <LinearGradient colors={['#111827', '#2B2D42']} style={styles.resultCard}>
+          <Text style={styles.resultTitle}>분석 결과</Text>
+
+          <View style={styles.resultTopRow}>
+            <View style={styles.resultMiniCard}>
+              <Text style={styles.resultLabel}>BMI</Text>
+              <Text style={styles.resultValue}>{analysis.bmi}</Text>
+            </View>
+
+            <View style={styles.resultMiniCard}>
+              <Text style={styles.resultLabel}>체형</Text>
+              <Text style={styles.resultValue}>{analysis.bodyType}</Text>
+            </View>
+          </View>
+
+          <View style={styles.resultSection}>
+            <Text style={styles.resultSubTitle}>추천 스타일</Text>
+            <Text style={styles.resultText}>{analysis.styleRecommend}</Text>
+          </View>
+
+          <View style={styles.resultSection}>
+            <Text style={styles.resultSubTitle}>가상 AI 이미지 분석</Text>
+            <Text style={styles.resultText}>의류 타입: {analysis.clothType}</Text>
+            <Text style={styles.resultText}>무드: {analysis.clothMood}</Text>
+            <Text style={styles.resultText}>핏 가이드: {analysis.fitGuide}</Text>
+            <Text style={styles.noticeText}>
+              ※ 현재는 의류 타입 기반 임시 분석이며, 향후 Vision API 연동 예정
+            </Text>
+          </View>
+
+          <View style={styles.resultSection}>
+            <Text style={styles.resultSubTitle}>디지털 수선 명세서</Text>
+
+            {analysis.repairLines.length > 0 ? (
+              analysis.repairLines.map((line, index) => (
+                <Text key={index} style={styles.repairLine}>
+                  • {line}
+                </Text>
+              ))
+            ) : (
+              <Text style={styles.resultText}>
+                의류 실측값을 입력하면 수선 수치가 계산됩니다.
+              </Text>
+            )}
+          </View>
+
+          <View style={styles.resultSection}>
+            <Text style={styles.resultSubTitle}>가상 피팅 미리보기</Text>
+            <View style={styles.virtualBox}>
+              <Text style={styles.virtualIcon}>🧍‍♀️ + 👕</Text>
+              <Text style={styles.virtualText}>
+                현재는 실루엣 미리보기 단계이며, 향후 3D 피팅 기술과 연동 예정입니다.
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.resultSection}>
+            <Text style={styles.resultSubTitle}>사용자 테스트 만족도</Text>
+            <Text style={styles.resultText}>
+              분석 결과가 도움이 되었는지 선택하세요.
+            </Text>
+
+            <View style={styles.ratingRow}>
+              {[1, 2, 3, 4, 5].map((score) => (
+                <TouchableOpacity
+                  key={score}
+                  style={[
+                    styles.ratingButton,
+                    analysis.satisfaction === score && styles.ratingButtonActive,
+                  ]}
+                  onPress={() => setSatisfaction(score)}
+                >
+                  <Text
+                    style={[
+                      styles.ratingText,
+                      analysis.satisfaction === score && styles.ratingTextActive,
+                    ]}
+                  >
+                    {score}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        </LinearGradient>
+      )}
+
+      {products.length > 0 && (
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardNumber}>04</Text>
+            <Text style={styles.sectionTitle}>추천 상품 데모</Text>
+          </View>
+
+          <Text style={styles.sectionDesc}>
+            실제 쇼핑몰 API 연동 전, 더미 데이터를 활용한 추천 예시입니다.
+          </Text>
+
+          {products.map((product, index) => (
+            <View key={index} style={styles.productCard}>
+              <Text style={styles.productName}>{product.name}</Text>
+              <Text style={styles.productMeta}>
+                {product.category} · {product.fit}
+              </Text>
+              <Text style={styles.productReason}>{product.reason}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardNumber}>05</Text>
+          <Text style={styles.sectionTitle}>최근 분석 기록</Text>
+        </View>
+
+        <Text style={styles.sectionDesc}>
+          AsyncStorage를 이용해 최근 분석 결과를 앱 내부에 저장합니다.
+        </Text>
+
+        {history.length === 0 ? (
+          <Text style={styles.emptyHistory}>아직 저장된 분석 기록이 없습니다.</Text>
+        ) : (
+          history.map((item) => (
+            <View key={item.id} style={styles.historyCard}>
+              <Text style={styles.historyTitle}>
+                {item.clothType} / {item.bodyType} / BMI {item.bmi}
+              </Text>
+              <Text style={styles.historyText}>{item.date}</Text>
+              <Text style={styles.historyText}>
+                키 {item.height}cm · 몸무게 {item.weight}kg
+              </Text>
+              <Text style={styles.historyText}>
+                만족도: {item.satisfaction ? `${item.satisfaction}점` : '미평가'}
+              </Text>
+            </View>
+          ))
+        )}
+
+        {history.length > 0 && (
+          <TouchableOpacity style={styles.clearButton} onPress={clearHistory}>
+            <Text style={styles.clearButtonText}>분석 기록 삭제</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F6F1EE',
+  },
+  content: {
+    padding: 18,
+    paddingBottom: 70,
+  },
+  hero: {
+    borderRadius: 34,
+    padding: 26,
+    alignItems: 'center',
+    marginTop: 22,
+    marginBottom: 18,
+    shadowColor: '#DB7093',
+    shadowOpacity: 0.18,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 4,
+  },
+  logoWrap: {
+    backgroundColor: '#FFFFFF',
+    width: 150,
+    height: 150,
+    borderRadius: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  logoImage: {
+    width: 128,
+    height: 128,
+  },
+  heroTitle: {
+    fontSize: 38,
+    fontWeight: '900',
+    color: '#111827',
+    letterSpacing: 1,
+  },
+  heroSubTitle: {
+    marginTop: 4,
+    color: '#DB7093',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+  },
+  heroDesc: {
+    marginTop: 14,
+    color: '#6B7280',
+    fontSize: 15,
+    lineHeight: 23,
+    textAlign: 'center',
+  },
+  heroBadge: {
+    marginTop: 18,
+    backgroundColor: '#FCE7F3',
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  heroBadgeText: {
+    color: '#DB7093',
+    fontWeight: '800',
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 18,
+  },
+  summaryCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 14,
+    alignItems: 'center',
+  },
+  summaryIcon: {
+    fontSize: 24,
+    marginBottom: 8,
+  },
+  summaryTitle: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  summaryDesc: {
+    marginTop: 4,
+    fontSize: 11,
+    color: '#9CA3AF',
+    textAlign: 'center',
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 28,
+    padding: 20,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  cardNumber: {
+    backgroundColor: '#FCE7F3',
+    color: '#DB7093',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  sectionDesc: {
+    color: '#6B7280',
+    fontSize: 14,
+    lineHeight: 21,
+    marginBottom: 16,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  halfInput: {
+    flex: 1,
+    backgroundColor: '#F9FAFB',
+    borderRadius: 17,
+    padding: 16,
+    fontSize: 15,
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+    color: '#111827',
+  },
+  uploadBox: {
+    height: 230,
+    borderRadius: 24,
+    overflow: 'hidden',
+    marginBottom: 14,
+    backgroundColor: '#FFF7FA',
+    borderWidth: 1,
+    borderColor: '#F8DDE8',
+  },
+  uploadedImage: {
+    width: '100%',
+    height: '100%',
+  },
+  uploadEmpty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  uploadIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#FFFFFF',
+    textAlign: 'center',
+    lineHeight: 54,
+    fontSize: 32,
+    color: '#DB7093',
+    marginBottom: 10,
+  },
+  uploadText: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  uploadSubText: {
+    marginTop: 6,
+    fontSize: 12,
+    color: '#9CA3AF',
+    textAlign: 'center',
+  },
+  typeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  typeButton: {
+    flex: 1,
+    backgroundColor: '#F3F4F6',
+    padding: 13,
+    borderRadius: 16,
+  },
+  typeButtonActive: {
+    backgroundColor: '#111827',
+  },
+  typeButtonText: {
+    textAlign: 'center',
+    color: '#111827',
+    fontWeight: '900',
+  },
+  typeButtonTextActive: {
+    color: '#FFFFFF',
+  },
+  inputGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  gridInput: {
+    width: '48%',
+    backgroundColor: '#F9FAFB',
+    borderRadius: 17,
+    padding: 16,
+    fontSize: 15,
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+    color: '#111827',
+  },
+  errorBox: {
+    backgroundColor: '#FEF2F2',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+  },
+  errorText: {
+    color: '#DC2626',
+    textAlign: 'center',
+    fontWeight: '800',
+  },
+  mainButton: {
+    backgroundColor: '#111827',
+    padding: 19,
+    borderRadius: 22,
+    marginTop: 2,
+    marginBottom: 18,
+  },
+  mainButtonDisabled: {
+    opacity: 0.75,
+  },
+  loadingRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  mainButtonText: {
+    color: '#FFFFFF',
+    textAlign: 'center',
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  resultCard: {
+    borderRadius: 30,
+    padding: 24,
+    marginBottom: 18,
+  },
+  resultTitle: {
+    color: '#FFFFFF',
+    fontSize: 26,
+    fontWeight: '900',
+    marginBottom: 18,
+  },
+  resultTopRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  resultMiniCard: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 18,
+    padding: 16,
+  },
+  resultLabel: {
+    color: '#D1D5DB',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  resultValue: {
+    marginTop: 8,
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  resultSection: {
+    marginTop: 20,
+  },
+  resultSubTitle: {
+    color: '#F9FAFB',
+    fontSize: 17,
+    fontWeight: '900',
+    marginBottom: 8,
+  },
+  resultText: {
+    color: '#E5E7EB',
+    fontSize: 15,
+    lineHeight: 25,
+  },
+  noticeText: {
+    color: '#FBCFE8',
+    fontSize: 13,
+    lineHeight: 22,
+    marginTop: 8,
+  },
+  repairLine: {
+    color: '#E5E7EB',
+    fontSize: 15,
+    lineHeight: 26,
+  },
+  virtualBox: {
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 18,
+    padding: 18,
+    alignItems: 'center',
+  },
+  virtualIcon: {
+    fontSize: 34,
+    marginBottom: 8,
+  },
+  virtualText: {
+    color: '#E5E7EB',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  ratingButton: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    padding: 12,
+    borderRadius: 12,
+  },
+  ratingButtonActive: {
+    backgroundColor: '#FCE7F3',
+  },
+  ratingText: {
+    color: '#FFFFFF',
+    textAlign: 'center',
+    fontWeight: '900',
+  },
+  ratingTextActive: {
+    color: '#DB7093',
+  },
+  productCard: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+  },
+  productName: {
+    color: '#111827',
+    fontWeight: '900',
+    fontSize: 16,
+  },
+  productMeta: {
+    color: '#DB7093',
+    marginTop: 5,
+    fontWeight: '800',
+  },
+  productReason: {
+    color: '#6B7280',
+    marginTop: 6,
+    lineHeight: 21,
+  },
+  emptyHistory: {
+    color: '#9CA3AF',
+    fontWeight: '700',
+  },
+  historyCard: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 10,
+  },
+  historyTitle: {
+    fontWeight: '900',
+    color: '#111827',
+  },
+  historyText: {
+    color: '#6B7280',
+    marginTop: 4,
+    fontSize: 13,
+  },
+  clearButton: {
+    marginTop: 8,
+    backgroundColor: '#FEF2F2',
+    padding: 14,
+    borderRadius: 14,
+  },
+  clearButtonText: {
+    color: '#DC2626',
+    textAlign: 'center',
+    fontWeight: '900',
+  },
+});
